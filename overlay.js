@@ -15,6 +15,9 @@
   window.__devComments = true
 
   const API = CONFIG.prefix
+  // The agent's name, as the proxy was told (--agent).
+  const AGENT = CONFIG.agent || 'Your agent'
+  const asked = AGENT === 'Your agent' ? 'your agent' : AGENT
   const DRAFT = 'dev-comments:draft'
   const C = { ink: '#1f2328', muted: '#59636e', line: '#d8dee4', paper: '#ffffff', you: '#1f2328', claude: '#2563eb', working: '#1a7f37', warn: '#cf222e', pen: '#e11d48' }
   // The comment box's origin: the same name as this page at the proxy's frame port (null: not served at this address;
@@ -250,7 +253,7 @@
     if (typeof ResizeObserver === 'function') (el.observer = new ResizeObserver(fit)).observe(el)
   }
   const showBox = (x, y, meta, message) => {
-    if (!boxFrame) return tell(CONFIG.frame === undefined ? 'This comment server is older than this comment layer. Ask Claude to restart it.' : "The comment box isn't served at this address yet. Ask Claude for the links again.")
+    if (!boxFrame) return tell(CONFIG.frame === undefined ? 'This comment server is older than this comment layer. Ask your agent to restart it.' : `The comment box isn't served at this address yet. Ask ${asked} for the links again.`)
     close()
     boxOpen = meta
     boxFrame.style.display = 'block'
@@ -278,8 +281,8 @@
     }
     else if (said.type === 'changed') {
       refresh()
-      if (said.lost === 'drawing') tell('Sent without its drawing: this comment server is older than the pen. Ask Claude to restart it.')
-      if (said.lost === 'edit') tell('Sent without its text edit: this comment server is older than the T. Ask Claude to restart it.')
+      if (said.lost === 'drawing') tell('Sent without its drawing: this comment server is older than the pen. Ask your agent to restart it.')
+      if (said.lost === 'edit') tell('Sent without its text edit: this comment server is older than the T. Ask your agent to restart it.')
     }
   })
 
@@ -766,7 +769,7 @@
     count.textContent = String(mine.length)
     count.classList.toggle('claude', answered > 0)
     count.classList.toggle('working', !answered && working > 0)
-    count.title = [answered && `${answered} answered by Claude`, working && `${working} being worked on`].filter(Boolean).join(', ')
+    count.title = [answered && `${answered} answered by ${asked}`, working && `${working} being worked on`].filter(Boolean).join(', ')
     // A thread whose element is gone (the change itself often removes it) or hidden keeps a pin, stacked above the
     // Comment button, so its answer can still be read.
     let orphans = 0
@@ -798,7 +801,7 @@
       const cls = `pin${turn(thread) ? ` ${turn(thread)}` : ''}`
       if (pin.className !== cls) pin.className = cls
       if (pin.textContent !== String(at + 1)) pin.textContent = String(at + 1)
-      pin.title = (gone ? 'Its element is no longer on the page. ' : '') + (thread.working ? 'Claude is working on it. ' : '') + (thread.messages.at(-1)?.text ?? '')
+      pin.title = (gone ? 'Its element is no longer on the page. ' : '') + (thread.working ? `${AGENT} is working on it. ` : '') + (thread.messages.at(-1)?.text ?? '')
       if (gone) {
         pin.style.left = '32px'
         pin.style.top = `${innerHeight - (innerWidth < 700 ? 184 : 116) - orphans++ * 34}px`
@@ -843,7 +846,7 @@
   async function refresh() {
     const res = await fetch(`${API}/threads`, { cache: 'no-store' }).catch(() => null)
     // A 401: the proxy restarted with a new key, which this tab doesn't have yet.
-    if (res?.status === 401 && !writing() && !toast) tell('The comment server restarted: open the new link Claude gives you.')
+    if (res?.status === 401 && !writing() && !toast) tell('The comment server restarted: open the new link you are given.')
     if (!res?.ok) return
     const { threads: all, version } = await res.json()
     threads = all
@@ -853,7 +856,7 @@
     const claudeCount = new Map(here().map((one) => [one.id, one.messages.filter((m) => m.by === 'claude').length]))
     if (seenClaude) {
       const fresh = here().find((one) => claudeCount.get(one.id) > (seenClaude.get(one.id) ?? 0))
-      if (fresh && boxOpen?.id !== fresh.id) tell(`Claude answered #${here().indexOf(fresh) + 1}: ${fresh.messages.at(-1).text.slice(0, 80)}`, fresh)
+      if (fresh && boxOpen?.id !== fresh.id) tell(`${AGENT} answered #${here().indexOf(fresh) + 1}: ${fresh.messages.at(-1).text.slice(0, 80)}`, fresh)
     }
     seenClaude = claudeCount
     // The page changed (--watch): updated at once (in place on Next, else reloaded), unless the reviewer is writing; then it waits.

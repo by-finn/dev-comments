@@ -10,6 +10,8 @@
   window.__devCommentsFrame = true
 
   const API = CONFIG.prefix
+  // The agent's name, as the proxy was told (--agent).
+  const AGENT = CONFIG.agent || 'Your agent'
   const DRAFT = 'dev-comments:draft'
   const C = { ink: '#1f2328', muted: '#59636e', line: '#d8dee4', paper: '#ffffff', claude: '#2563eb', working: '#1a7f37', warn: '#cf222e' }
   const json = (method, route, payload) => fetch(`${API}${route}`, { method, headers: { 'content-type': 'application/json' }, body: payload ? JSON.stringify(payload) : undefined })
@@ -137,7 +139,7 @@
       live = on
       pill.classList.toggle('off', !live)
       pill.replaceChildren(make('i', ''), document.createTextNode(live ? 'On' : 'Off'))
-      pill.title = live ? 'On: Claude reads each comment live' : 'Off: Claude reads them all when you switch it back on'
+      pill.title = live ? `On: ${AGENT} reads each comment live` : `Off: ${AGENT} reads them all when you switch it back on`
     }
     show(true)
     const load = async () => {
@@ -369,10 +371,10 @@
       list.textContent = ''
       for (const message of one.messages) {
         const p = make('p', `msg ${message.by === 'claude' ? 'claude' : 'owner'}`)
-        p.append(make('b', '', message.by === 'claude' ? 'Claude' : 'You'), String(message.text))
+        p.append(make('b', '', message.by === 'claude' ? AGENT : 'You'), String(message.text))
         list.appendChild(p)
       }
-      if (one.working) list.appendChild(make('p', 'msg working', 'Claude is working on it'))
+      if (one.working) list.appendChild(make('p', 'msg working', `${AGENT} is working on it`))
       shown = JSON.stringify([one.messages.length, one.working])
       requestAnimationFrame(() => {
         list.classList.toggle('scrolls', list.scrollHeight > list.clientHeight + 1)
@@ -443,7 +445,7 @@
       close(false)
       tellPage({ type: 'changed' })
     })
-    del.title = 'Take this comment back: Claude undoes its change'
+    del.title = `Take this comment back: ${AGENT} undoes its change`
     nodes[2].prepend(del, end)
     if (quote && !lit) pop.append(make('p', 'ctx quote', `From the page: “${String(quote)}”`))
     pop.append(list, ...nodes)

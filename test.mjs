@@ -28,7 +28,9 @@ const TAILNET = 'box.example-tailnet.ts.net'
 fs.mkdirSync(STORE, { recursive: true })
 fs.mkdirSync(FAKE_BIN)
 fs.writeFileSync(path.join(FAKE_BIN, 'tailscale'), `#!/bin/sh\ncase "$1" in\n  status) echo '{"Self":{"DNSName":"${TAILNET}."}}' ;;\n  serve) cat "${path.join(HOME, 'serve.json')}" 2>/dev/null || echo '{}' ;;\n  *) exit 1 ;;\nesac\n`, { mode: 0o755 })
-const ENV = { ...process.env, HOME, PATH: `${FAKE_BIN}:${process.env.PATH}` }
+// Run as if under Claude Code, whatever agent (or none) runs these tests: the name on the page comes from there.
+const AGENTLESS = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'CLAUDECODE' && !key.startsWith('CODEX_')))
+const ENV = { ...AGENTLESS, CLAUDECODE: '1', HOME, PATH: `${FAKE_BIN}:${process.env.PATH}` }
 const NO_TAILSCALE = { ...ENV, PATH: process.env.PATH.split(':').filter((one) => !fs.existsSync(path.join(one, 'tailscale'))).join(':') }
 const UP = 8790
 const PORTS = { main: 4490, notail: 4491, race: 4492, opts: 4493, cap: 4494, rate: 4495, sig: 4496, impostor: 4497, mode: 4498 }
@@ -840,7 +842,7 @@ async function run() {
 
   section('Fix 4: the page key')
   const noKey = await request(main.port)
-  check('a page without the key: 401, with a plain note pointing at the link', noKey.status === 401 && /open the link claude gave you/i.test(noKey.body) && noKey.headers['content-type'].startsWith('text/plain'))
+  check('a page without the key: 401, with a plain note pointing at the link', noKey.status === 401 && /open the link you were given/i.test(noKey.body) && noKey.headers['content-type'].startsWith('text/plain'))
   check('the API without the key: 401 (read, and write on the comment box\'s port)', (await request(main.port, { path: '/__dev-comments/threads' })).status === 401 && (await request(main.framePort, { method: 'POST', path: '/__dev-comments/threads', headers: { origin: `http://127.0.0.1:${main.framePort}`, 'content-type': 'application/json' }, body: { comment: 'x', path: '/' } })).status === 401)
   check('the comment box without the key: 401', (await request(main.framePort, { path: '/__dev-comments/frame' })).status === 401)
   check('overlay.js without the key: 401', (await request(main.port, { path: '/__dev-comments/overlay.js' })).status === 401)
@@ -1158,6 +1160,45 @@ async function run() {
   const spacedOverlay = await request(spacedServer.port, { path: '/__dev-comments/overlay.js', headers: { cookie: cookieOf(spacedServer) } })
   check('installed in a folder whose path has a space, %20 and #: overlay.js is still served', spacedOverlay.status === 200 && spacedOverlay.body.includes('"prefix":"/__dev-comments"'), `${spacedOverlay.status} ${spacedOverlay.body.slice(0, 200)}`)
   await stopChild(fromSpaced)
+
+  section('Any agent: its name, and waiting for a comment')
+  {
+    const nameIn = async (p) => /"agent":"([^"]*)"/.exec((await request(p.port, { path: '/__dev-comments/overlay.js', headers: { cookie: cookieOf(p) } })).body)?.[1]
+    const { CLAUDECODE, ...noAgent } = ENV
+    const port = PORTS.race
+    let one = await startProxy('review-agent', port, [], { ...noAgent, CODEX_THREAD_ID: 'x' })
+    check('under Codex, the page says Codex', (await nameIn(one)) === 'Codex')
+    await stopChild(one.child)
+    one = await startProxy('review-agent', port, [], noAgent)
+    check('under an agent it does not know, the page says « Your agent »', (await nameIn(one)) === 'Your agent')
+    await stopChild(one.child)
+    one = await startProxy('review-agent', port, ['--agent', 'Codex</script><b>'], noAgent)
+    check('--agent gives the name, letters and a few signs only', (await nameIn(one)) === 'Codexscriptb')
+    await stopChild(one.child)
+    one = await startProxy('review-agent', port, ['--agent', 'Codex'], noAgent)
+    let r = cli(['wait', '--name', 'review-agent', '--max', '1'], '', noAgent)
+    check('wait: nobody wrote, exit 3', r.status === 3 && /No comment yet/.test(r.stdout), r.stdout + r.stderr)
+    const waiting = cliAsync(['wait', '--name', 'review-agent', '--max', '20'])
+    await sleep(700)
+    const id = JSON.parse((await comment(one, { comment: 'a word for the agent' })).body).id
+    r = await waiting
+    check('wait returns by itself with the comment that came in', r.status === 0 && r.stdout.includes(`#${id}`) && r.stdout.includes('a word for the agent'), r.stdout + r.stderr)
+    cli(['working', '--name', 'review-agent', id], '', noAgent)
+    r = cli(['wait', '--name', 'review-agent', '--max', '1'], '', noAgent)
+    check('wait: a comment already taken does not come back', r.status === 3, r.stdout)
+    cli(['reply', '--name', 'review-agent', id, 'which one?'], '', noAgent)
+    r = cli(['wait', '--name', 'review-agent', '--max', '1'], '', noAgent)
+    check('wait: an answered comment does not come back until the reviewer writes again', r.status === 3, r.stdout)
+    check('list shows the answer under the agent\'s name', cli(['list', '--name', 'review-agent'], '', noAgent).stdout.includes('  Codex: which one?'))
+    await boxApi(one, 'POST', `/threads/${id}/messages`, { text: 'the first one' })
+    r = cli(['wait', '--name', 'review-agent', '--max', '5'], '', noAgent)
+    check('wait: the reviewer\'s answer brings it back', r.status === 0 && r.stdout.includes('the first one'), r.stdout + r.stderr)
+    cli(['live', '--name', 'review-agent', 'off'], '', noAgent)
+    r = cli(['wait', '--name', 'review-agent', '--max', '1'], '', noAgent)
+    check('wait: paused, it says nothing', r.status === 3, r.stdout)
+    cli(['live', '--name', 'review-agent', 'on'], '', noAgent)
+    await stopChild(one.child)
+  }
 
   section('Nothing broke')
   const injected = (await request(main.port, { headers: withKey })).body
